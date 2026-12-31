@@ -5,6 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { setTimeout, clearTimeout } from 'node:timers';
 import { getLocalWorkerUrl, HttpError } from '../src/index.js';
 
 const SCRIPT_URL = 'https://cdn.example.com/worker.js';
@@ -104,6 +105,11 @@ test('rejects relative paths and non-URL strings without calling fetch', async (
 });
 
 test('rejects with TimeoutError when AbortSignal.timeout expires', async (t) => {
+  // AbortSignal.timeout() uses an unref'd timer and the mocked fetch holds no
+  // socket, so keep the event loop alive until the signal fires.
+  const keepAlive = setTimeout(() => {}, 1000);
+  t.after(() => clearTimeout(keepAlive));
+
   t.mock.method(
     globalThis,
     'fetch',
