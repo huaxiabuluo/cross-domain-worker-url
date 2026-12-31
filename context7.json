@@ -1,0 +1,16 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "cross-domain-worker-url",
+  "description": "Load cross-origin Web Worker scripts via a same-origin blob: URL. getLocalWorkerUrl(url, { signal }) fetches the script over CORS, rejects non-2xx responses with HttpError, and returns { url, revoke } for new Worker(url). Zero dependencies, single-file ESM, TypeScript types, node --test suite, bundled agent skill.",
+  "excludeFolders": ["node_modules", ".github"],
+  "excludeFiles": ["LICENSE", "package-lock.json", "eslint.config.js", "package.json"],
+  "rules": [
+    "Prefer this fetch+blob library when the script server sends CORS headers; use the importScripts blob wrapper only for classic workers when it does not. The variants are not interchangeable.",
+    "Do not call revoke() before new Worker(url); a synchronous revoke after construction works in Chromium but races startup in Safari/WebKit (WebKit Bug 329354). Revoke after the worker's first ready message.",
+    "Non-2xx script responses throw HttpError (err.status, err.url) instead of being packaged as JS; packaging a 404 page would only fail later as a SyntaxError inside the worker.",
+    "AbortSignal.timeout(ms) rejects with a TimeoutError DOMException; a manual AbortController.abort() rejects with AbortError or your custom reason. Handle both in catch blocks.",
+    "Inside the blob worker the base URL is opaque: relative importScripts(), static import, and import.meta.url do not resolve against the script origin. Use absolute URLs or pre-bundle.",
+    "Strict CSP needs worker-src blob: plus connect-src for the fetch variant and script-src for the importScripts variant; COEP require-corp keeps blocking scripts without CORP/CORS headers; Trusted Types may block string blob URLs.",
+    "In importScripts wrappers interpolate the URL with JSON.stringify(absoluteUrl) to prevent quote/backslash injection; errors of cross-origin no-cors scripts are masked as \"Script error.\"."
+  ]
+}

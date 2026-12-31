@@ -1,0 +1,89 @@
+# cross-domain-worker-url
+
+> Load cross-origin worker scripts via a same-origin `blob:` URL.
+> Zero dependencies, single-file ESM implementation, TypeScript types,
+> unit-tested with `node --test`.
+
+`new Worker(url)` only accepts same-origin URLs, so loading a CDN or
+other-origin worker script throws `SecurityError: Failed to construct
+'Worker': Script at 'https://b.com/worker.js' cannot be accessed from origin
+'https://a.com'.` This library fetches the script text over CORS and wraps it
+in a blob URL that the Worker constructor accepts. A self-contained agent
+skill ships under `skills/`, and `context7.json` enables Context7 indexing.
+
+## API
+
+`getLocalWorkerUrl(url, { signal? }) -> Promise<{ url, revoke }>`. `url` must
+be an absolute URL — empty values, relative paths (`'/worker.js'`), and
+non-URL strings reject with `TypeError` before any fetch.
+
+```js
+const { url, revoke } = await getLocalWorkerUrl('https://cdn.example.com/worker.js');
+const worker = new Worker(url);
+// Revoke after the worker's first ready message (see Caveats):
+worker.addEventListener('message', () => revoke(), { once: true });
+```
+
+Errors: `TypeError` (empty input, relative path, not a URL, network failure,
+CORS rejection), `HttpError` (non-2xx, has `.status` and `.url`), `AbortError`
+(manual `AbortController.abort()` or a custom abort reason), `TimeoutError`
+(`DOMException` from an expired `AbortSignal.timeout(ms)`).
+
+## Decision tree — pick the right variant
+
+1. Script server sends CORS headers (`Access-Control-Allow-Origin`)?
+   → Use this library (fetch + blob). Works for classic and self-contained
+   module workers.
+2. No CORS, but the script can be loaded via `importScripts`?
+   → Monaco-style wrapper, no CORS needed (classic workers only):
+
+   ```js
+   const wrapper = `importScripts(${JSON.stringify(absoluteUrl)});`;
+   const blobUrl = URL.createObjectURL(new Blob([wrapper], { type: 'application/javascript' }));
+   const worker = new Worker(blobUrl);
+   // Revoke only after the worker's first ready message — same Safari/WebKit
+   // startup race as the fetch variant (WebKit Bug 329354):
+   worker.addEventListener('message', () => URL.revokeObjectURL(blobUrl), { once: true });
+   ```
+
+   `JSON.stringify(absoluteUrl)` prevents quote/backslash injection into the
+   generated wrapper script. The URL must be absolute, and CSP `script-src`
+   must allow the script host.
+3. Module worker with relative imports?
+   → Pre-bundle the script or rewrite imports to absolute URLs. The blob base
+   URL is opaque; relative `import` / `importScripts` / `import.meta.url` do
+   not resolve against the original origin.
+4. Strict CSP (no `blob:` in `worker-src`), COEP (`require-corp`) without
+   CORP/CORS headers on the script, or enforced Trusted Types?
+   → Both blob variants are blocked. Self-host the script same-origin.
+
+## Caveats
+
+- The fetch variant bypasses the Worker same-origin rule, NOT CORS.
+- The blob worker runs with the page's origin, not the script host's origin.
+- The blob base URL is opaque: relative paths inside the worker break — use
+  absolute URLs or a pre-bundled script.
+- CSP: fetch variant needs `worker-src blob:` plus `connect-src` for the
+  script host; importScripts variant needs `script-src` for the script host.
+- COEP (`require-corp`): cross-origin scripts without CORP/CORS headers stay
+  blocked in both variants. Trusted Types may block string blob URLs entirely.
+- `revoke()` timing: `new Worker(url)` returns before the script finishes
+  loading. A synchronous revoke right after construction usually works in
+  Chromium but races startup in Safari/WebKit (WebKit Bug 329354: opaque
+  origin or load failure). Revoke after the worker's first ready message,
+  never before `new Worker(url)`, and never skip it (memory leak until
+  document unload).
+- In the importScripts variant, errors from cross-origin `no-cors` scripts are
+  masked as `"Script error."`.
+
+## Files
+
+- [src/index.js](src/index.js): zero-dependency single-file ESM implementation
+- [src/index.d.ts](src/index.d.ts): TypeScript type declarations
+- [test/index.test.js](test/index.test.js): `node --test` suite (Node.js >= 20, no browser): input validation, non-2xx, network errors, abort/timeout, blob/revoke
+- [context7.json](context7.json): Context7 indexing config with usage rules
+
+## Docs
+
+- [README.md](README.md): install, usage, revoke timing, error table, caveats, migration from 0.0.x
+- [skills/cross-domain-worker-url/SKILL.md](skills/cross-domain-worker-url/SKILL.md): self-contained agent skill with decision tree, safe importScripts snippet, references/implementation.js and references/test-template.js
